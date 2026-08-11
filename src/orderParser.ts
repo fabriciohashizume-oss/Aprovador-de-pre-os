@@ -47,6 +47,66 @@ export function parsePercentBr(val: string): number {
   return isNaN(parsed) ? 0 : parsed;
 }
 
+// Helper to extract VPX from subline or combined row cells from portal tables
+export function extractVpxFromSublineCells(subCellsInput: string[], vpxHeaderIdx: number = -1): number {
+  const subCells = subCellsInput.map(c => c.trim());
+
+  // 1. Header index match if specified and valid
+  if (vpxHeaderIdx !== -1 && vpxHeaderIdx < subCells.length) {
+    const val = subCells[vpxHeaderIdx];
+    if (val && val !== '---' && val !== '-' && val !== '—') {
+      const parsed = parsePercentBr(val);
+      if (parsed >= 0) return parsed;
+    }
+  }
+
+  // 2. Portal layout subline search relative to 'Portfólio' or 'Foco' column
+  // Subline structure: [0: MCE] [1: Tipo de Foco] [2: MCE Target] [3: MCE M-1] [4: VPX] [5: Comis. Tot.] ...
+  const focoIdx = subCells.findIndex(c => /portfólio|portfolio|foco/i.test(c));
+  if (focoIdx !== -1 && focoIdx + 3 < subCells.length) {
+    const candidate = subCells[focoIdx + 3];
+    if (candidate && candidate !== '---' && candidate !== '-' && candidate !== '—') {
+      const parsed = parsePercentBr(candidate);
+      if (!isNaN(parsed) && parsed >= 0) return parsed;
+    }
+  }
+
+  // 3. Relative search after '---' (which is MCE M-1 column)
+  const dashIdx = subCells.findIndex(c => c === '---' || c === '—');
+  if (dashIdx !== -1 && dashIdx + 1 < subCells.length) {
+    const candidate = subCells[dashIdx + 1];
+    if (candidate && candidate !== '---' && candidate !== '-' && candidate !== '—') {
+      const parsed = parsePercentBr(candidate);
+      if (!isNaN(parsed) && parsed >= 0) return parsed;
+    }
+  }
+
+  // 4. Portal layout standard index (Index 4 = VPX)
+  if (subCells.length >= 5) {
+    const candidate = subCells[4];
+    if (candidate && candidate !== '---' && candidate !== '-' && candidate !== '—') {
+      if (candidate.includes('%') || /^\d+(?:[.,]\d+)?$/.test(candidate)) {
+        const parsed = parsePercentBr(candidate);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    }
+  }
+
+  // 5. Percentages array fallback in subline:
+  // e.g. [MCE %] [MCE Target %] [VPX %] [Comis Tot %] [Mkup %]
+  const pctCells = subCells.filter(c => c.includes('%'));
+  if (pctCells.length >= 3) {
+    // Usually 3rd percentage in subline is VPX (index 2)
+    return parsePercentBr(pctCells[2]);
+  } else if (pctCells.length === 2) {
+    return parsePercentBr(pctCells[1]);
+  } else if (pctCells.length === 1) {
+    return parsePercentBr(pctCells[0]);
+  }
+
+  return 0;
+}
+
 // Main parser function for order pastes
 export function parsePastedOrder(text: string, uniqueSkus: string[], uniqueClientes: string[]): ParsedOrder {
   const result: ParsedOrder = {
@@ -136,14 +196,12 @@ export function parsePastedOrder(text: string, uniqueSkus: string[], uniqueClien
           priceColIdx = lowerCols.findIndex(c => c.includes('preço') || c.includes('preco') || c.includes('vlr. unit') || c.includes('vlr unit') || c.includes('unit'));
         }
         
-        vpxColIdx = lowerCols.findIndex(c => 
-          c.includes('vpx') || 
-          c.includes('vpc') || 
-          c.includes('verba') || 
-          c.includes('comis') || 
-          c.includes('comissão') ||
-          c.includes('comissao')
-        );
+        const foundVpx = lowerCols.findIndex(c => c.trim() === 'vpx' || (c.includes('vpx') && !c.includes('comis')));
+        if (foundVpx !== -1) {
+          vpxColIdx = foundVpx;
+        } else {
+          vpxColIdx = lowerCols.findIndex(c => c.includes('verba') && !c.includes('comis'));
+        }
         hasHeaders = true;
         continue; // Skip header row from items representation
       }
@@ -196,46 +254,37 @@ export function parsePastedOrder(text: string, uniqueSkus: string[], uniqueClien
         let vpx = 0;
         let vlrTotal = 0;
 
-        // Lookahead for a subline (the next line in this layout that has details like "---")
+        // Lookahead for a subline (the next line in this layout that has details like "Portfólio", "Foco", "---", etc.)
         let sublineVpx = 0;
         let hasSubline = false;
         
         if (i + 1 < lines.length) {
           const nextOrigLine = lines[i + 1];
           const nextLine = nextOrigLine.trim();
-          // Check if next line contains "---" and does not have a separate SKU
-          const containsDashes = nextLine.startsWith('---') || nextLine.includes('---\t') || nextLine.includes('--- ') || nextLine.includes('---	');
-          if (containsDashes || (nextLine.includes('---') && nextLine.includes('%'))) {
-            hasSubline = true;
-            let subCells = nextLine.split(/\t/);
-            if (subCells.length < 3) {
-              subCells = nextLine.split(/\s{2,}/);
+          
+          if (nextLine) {
+            // Check if next line contains a separate SKU
+            let nextHasSku = false;
+            let nextCells = nextLine.split(/\t/);
+            if (nextCells.length < 2) nextCells = nextLine.split(/\s{2,}/);
+            if (nextCells.length < 2 && nextLine.includes(' ')) nextCells = nextLine.split(/\s+/);
+
+            for (const cell of nextCells) {
+              const cleanCell = cell.trim();
+              if (uniqueSkus.some(s => s.toUpperCase() === cleanCell.toUpperCase()) || /^(?:HC\d+|SKU-\d+)\w*$/i.test(cleanCell)) {
+                nextHasSku = true;
+                break;
+              }
             }
-            if (subCells.length < 3 && nextLine.includes(' ')) {
-              subCells = nextLine.split(/\s+/);
-            }
-            
-            // In the target Portal table copy-pastes, the second row of an item holds VPX at index 3
-            if (subCells.length >= 4) {
-              const targetCell = subCells[3].trim();
-              if (targetCell !== '---' && targetCell !== '-' && targetCell !== '—') {
-                sublineVpx = parsePercentBr(targetCell);
-              }
-            } else {
-              // Fallback: search for first % column in the subline
-              const sublinePercentageCells: { val: string; value: number }[] = [];
-              for (let idx = 0; idx < subCells.length; idx++) {
-                const cellVal = subCells[idx].trim();
-                if (cellVal.includes('%')) {
-                  sublinePercentageCells.push({
-                    val: cellVal,
-                    value: parsePercentBr(cellVal)
-                  });
-                }
-              }
-              if (sublinePercentageCells.length > 0) {
-                sublineVpx = sublinePercentageCells[0].value;
-              }
+
+            // If next line has no SKU, and looks like subline details (contains %, ---, Portfólio, Foco, MCE, R$, etc.)
+            if (!nextHasSku && (
+              nextLine.includes('---') ||
+              nextLine.includes('%') ||
+              /portfólio|portfolio|foco|mce/i.test(nextLine)
+            )) {
+              hasSubline = true;
+              sublineVpx = extractVpxFromSublineCells(nextCells, vpxColIdx);
             }
           }
         }
@@ -257,14 +306,19 @@ export function parsePastedOrder(text: string, uniqueSkus: string[], uniqueClien
         // Use the corresponding percentage column that is identified as VPX
         if (hasSubline) {
           vpx = sublineVpx;
-        } else if (hasHeaders && vpxColIdx !== -1 && vpxColIdx < cells.length) {
-          vpx = parsePercentBr(cells[vpxColIdx]);
-        } else if (percentageCells.length >= 2) {
-          // If 2 or more percentage cells exist in the row, the second is the VPX percentage
-          // (The first one is the Discount percentage/column, e.g., 2,04%. The second is VPX, e.g., 3%).
-          vpx = percentageCells[1].value;
-        } else if (percentageCells.length === 1) {
-          vpx = percentageCells[0].value;
+        } else {
+          // Check if main row itself contains subline tokens (e.g. combined single line paste)
+          const inlineVpx = extractVpxFromSublineCells(cells, vpxColIdx);
+          if (inlineVpx > 0) {
+            vpx = inlineVpx;
+          } else if (hasHeaders && vpxColIdx !== -1 && vpxColIdx < cells.length) {
+            vpx = parsePercentBr(cells[vpxColIdx]);
+          } else if (percentageCells.length >= 2) {
+            // If 2 or more percentage cells exist in the row, the second is the VPX percentage
+            vpx = percentageCells[1].value;
+          } else if (percentageCells.length === 1) {
+            vpx = percentageCells[0].value;
+          }
         }
 
         // B. Identify Quantity and Prices
