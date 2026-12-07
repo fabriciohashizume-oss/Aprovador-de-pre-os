@@ -37,7 +37,8 @@ import {
   ThumbsUp,
   ThumbsDown,
   ClipboardList,
-  LineChart as LineIcon
+  LineChart as LineIcon,
+  FileText
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { BaseClienteRow, BaseSkuRow, DecisionRecord, MarginEvaluationResult, MarginStatus } from './types.ts';
@@ -45,7 +46,8 @@ import { SAMPLE_CLIENTE_DATA, SAMPLE_SKU_DATA } from './sampleData.ts';
 import { evaluateMargin, getMarginStatus, calculateEvaluation, sortRefsDescending } from './marginEngine.ts';
 import { parseExcelFile } from './excelParser.ts';
 import { downloadSampleExcel } from './excelExporter.ts';
-import { parsePastedOrder, ParsedOrderItem } from './orderParser.ts';
+import { BRAZILIAN_UFS, MercuryBudgetMeta, parsePastedOrder, ParsedOrderItem } from './orderParser.ts';
+import { parseMercuryBudgetPdf } from './pdfBudgetParser.ts';
 
 // Charts components using Recharts
 import { 
@@ -116,22 +118,18 @@ export default function App() {
   const [orderItems, setOrderItems] = useState<ParsedOrderItem[]>([]);
   const [orderCalculationRef, setOrderCalculationRef] = useState<'ultimo' | 'tresMeses'>('ultimo');
   const [orderKardexOverrides, setOrderKardexOverrides] = useState<Record<number, number>>({});
+  const [orderBudgetMeta, setOrderBudgetMeta] = useState<MercuryBudgetMeta | null>(null);
+  const [orderPriceBasis, setOrderPriceBasis] = useState<'final' | 'base'>('final');
+  const [bulkVpxInput, setBulkVpxInput] = useState<string>('');
+  const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const [customKardex, setCustomKardex] = useState<string>('');
 
-  const handleParsePastedOrderText = (customText?: string) => {
-    const textToParse = customText !== undefined ? customText : pastedOrderText;
-    if (!textToParse.trim()) {
-      triggerToast('Por favor, cole o texto do pedido para analisar.', 'error');
-      return;
-    }
-    const parsed = parsePastedOrder(textToParse, uniqueSkus, uniqueClientes);
-    
-    if (parsed.items.length === 0) {
-      triggerToast('Nenhum item com SKU mapeado foi encontrado no texto colado. Verifique se o SKU ou código do produto está presente.', 'error');
-      return;
-    }
-
+  const applyParsedOrderResult = (parsed: ReturnType<typeof parsePastedOrder>, sourceLabel: string) => {
     setOrderKardexOverrides({});
+    setOrderBudgetMeta(parsed.budgetMeta || null);
+    setOrderPriceBasis('final');
+    setBulkVpxInput('');
 
     if (parsed.decodedClient) {
       setOrderClient(parsed.decodedClient);
@@ -141,13 +139,16 @@ export default function App() {
       setOrderClient('VENDA_AVULSA');
     }
 
-    setOrderVpcGlobal(parsed.vpcGlobal);
-    
-    // Heuristic: identify client region (state) if available in database
-    const matchingClientRow = parsed.decodedClient 
+    setOrderVpcGlobal(parsed.vpcGlobal || 0);
+
+    // Prioritize explicit state extracted from budget (e.g. ENTREGA Cidade/UF), otherwise match client in DB
+    const matchingClientRow = parsed.decodedClient
       ? clienteRows.find(r => r.razaoSocial.toUpperCase() === parsed.decodedClient.toUpperCase())
       : null;
-    if (matchingClientRow) {
+
+    if (parsed.estado) {
+      setOrderEstado(parsed.estado.toUpperCase());
+    } else if (matchingClientRow) {
       setOrderEstado(matchingClientRow.codEstado);
     } else if (uniqueEstados.length > 0) {
       setOrderEstado(uniqueEstados[0]);
@@ -156,7 +157,71 @@ export default function App() {
     }
 
     setOrderItems(parsed.items);
-    triggerToast(`Sucesso! Separados ${parsed.items.length} itens do pedido para auditoria de margem.`, 'success');
+    const ufBadge = parsed.estado ? ` (UF: ${parsed.estado})` : '';
+    triggerToast(`${sourceLabel}: ${parsed.items.length} itens carregados${ufBadge} para auditoria de margem.`, 'success');
+  };
+
+  const handleParsePastedOrderText = (customText?: string) => {
+    const textToParse = customText !== undefined ? customText : pastedOrderText;
+    if (!textToParse.trim()) {
+      triggerToast('Por favor, cole o texto do pedido para analisar.', 'error');
+      return;
+    }
+    const parsed = parsePastedOrder(textToParse, uniqueSkus, uniqueClientes);
+
+    if (parsed.items.length === 0) {
+      triggerToast('Nenhum item com SKU mapeado foi encontrado no texto colado. Verifique se o SKU ou código do produto está presente.', 'error');
+      return;
+    }
+
+    applyParsedOrderResult(parsed, 'Sucesso');
+  };
+
+  const handlePdfBudgetUpload = async (file: File) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      triggerToast('Selecione um arquivo .pdf válido de orçamento do Mercury.', 'error');
+      return;
+    }
+
+    setIsParsingPdf(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = await parseMercuryBudgetPdf(buffer, uniqueSkus, uniqueClientes);
+
+      if (parsed.items.length === 0) {
+        triggerToast('Não foi possível identificar itens de orçamento neste PDF. Verifique se é um PDF gerado pelo Mercury.', 'error');
+        return;
+      }
+
+      const orcLabel = parsed.budgetMeta?.orcamentoId ? `Orçamento ${parsed.budgetMeta.orcamentoId}` : 'PDF lido';
+      applyParsedOrderResult(parsed, orcLabel);
+    } catch (err: any) {
+      console.error('Erro ao ler PDF:', err);
+      triggerToast(`Erro ao processar PDF: ${err?.message || 'arquivo inválido'}`, 'error');
+    } finally {
+      setIsParsingPdf(false);
+      if (pdfInputRef.current) {
+        pdfInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleApplyBulkVpx = (valStr?: string) => {
+    const raw = valStr !== undefined ? valStr : bulkVpxInput;
+    const normalized = raw.replace(',', '.').trim();
+    const numeric = normalized === '' ? 0 : parseFloat(normalized);
+    if (isNaN(numeric) || numeric < 0) {
+      triggerToast('Informe um percentual de VPX válido (ex: 3 ou 5,5).', 'error');
+      return;
+    }
+    setOrderItems(prev => prev.map(item => ({ ...item, vpx: numeric })));
+    triggerToast(`VPX de ${numeric.toFixed(2)}% aplicado a todos os ${orderItems.length} SKUs.`, 'success');
+  };
+
+  const handleUpdateItemVpx = (index: number, newVpx: number) => {
+    const safeVpx = isNaN(newVpx) || newVpx < 0 ? 0 : newVpx;
+    setOrderItems(prev => prev.map((item, i) => (i === index ? { ...item, vpx: safeVpx } : item)));
   };
 
   // Unique lists computed from the current loaded database
@@ -542,14 +607,29 @@ export default function App() {
       // Handle override even if matchingRows has no elements but override exists
       const overrideKardex = orderKardexOverrides[index];
 
+      // Select active price (FINAL c/ IPI vs PREÇO s/ IPI when coming from Mercury budget)
+      const activePrice =
+        orderPriceBasis === 'base' && item.precoBase && item.precoBase > 0
+          ? item.precoBase
+          : item.precoFinal;
+      const activeTotal = activePrice * item.qtd;
+
       // If no cost mappings are found
       if (matchingRows.length === 0 && overrideKardex === undefined) {
         return {
           sku: item.sku,
+          descricao: item.descricao,
           qtd: item.qtd,
-          precoFinal: item.precoFinal,
+          precoBase: item.precoBase,
+          icms: item.icms,
+          ipi: item.ipi,
+          mva: item.mva,
+          precoComIpi: item.precoComIpi,
+          precoSugerido: item.precoSugerido,
+          precoFinalOriginal: item.precoFinal,
+          precoFinal: activePrice,
           vpxItem: item.vpx,
-          vlrTotal: item.vlrTotal,
+          vlrTotal: activeTotal,
           source: 'NENHUM' as const,
           sourceDetails: 'Sem histórico de custo cadastrado',
           evaluation: null,
@@ -594,7 +674,7 @@ export default function App() {
         kardexUnit,
         dedutoresRate,
         totalVpcVpx,
-        item.precoFinal
+        activePrice
       );
 
       // Preços Alvo para 12% e 6% de margem
@@ -605,10 +685,18 @@ export default function App() {
 
       return {
         sku: item.sku,
+        descricao: item.descricao,
         qtd: item.qtd,
-        precoFinal: item.precoFinal,
+        precoBase: item.precoBase,
+        icms: item.icms,
+        ipi: item.ipi,
+        mva: item.mva,
+        precoComIpi: item.precoComIpi,
+        precoSugerido: item.precoSugerido,
+        precoFinalOriginal: item.precoFinal,
+        precoFinal: activePrice,
         vpxItem: item.vpx,
-        vlrTotal: item.vlrTotal,
+        vlrTotal: activeTotal,
         source: source === 'NENHUM' && overrideKardex !== undefined ? 'SKU_ESTADO' as const : source,
         sourceDetails,
         evaluation,
@@ -616,7 +704,7 @@ export default function App() {
         targetPrice6: targetPrice6 > 0 ? targetPrice6 : null,
       };
     });
-  }, [orderItems, orderClient, orderEstado, orderVpcGlobal, orderCalculationRef, orderKardexOverrides, clienteRows, skuRows]);
+  }, [orderItems, orderClient, orderEstado, orderVpcGlobal, orderCalculationRef, orderKardexOverrides, orderPriceBasis, clienteRows, skuRows]);
 
   const handleRecordBatchDecisions = () => {
     if (evaluatedOrderItems.length === 0) {
@@ -1657,15 +1745,15 @@ export default function App() {
                     <ClipboardList className="h-6 w-6" />
                   </div>
                   <div>
-                    <h2 className="font-bold text-lg text-slate-800 font-sans">Cópia & Auditoria Rápida de Pedidos</h2>
+                    <h2 className="font-bold text-lg text-slate-800 font-sans">Auditoria Rápida de Pedidos & Orçamentos (Mercury / Portal)</h2>
                     <p className="text-sm text-slate-500 mt-1">
-                      Cole a tela inteira do portal do pedido (incluindo o cabeçalho e a tabela de produtos). O motor identificará o cliente, o VPC de contrato global e calculará a margem de contribuição (MCE) individual de cada item automaticamente.
+                      Envie o <b>PDF do Orçamento do Mercury</b> ou cole a tela do portal. O motor extrai Estado (UF), Cliente, SKUs, Quantidades, Preços e Impostos automaticamente — basta preencher o VPX por SKU ou em lote.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-semibold text-slate-400 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
-                    Pressione Ctrl+A no portal, copie e cole ao lado
+                    Suporta PDF do Mercury ou Ctrl+V
                   </span>
                 </div>
               </div>
@@ -1673,12 +1761,12 @@ export default function App() {
 
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
               
-              {/* Left Column: Paste Input & Global parameters override (Col span 4) */}
+              {/* Left Column: PDF Upload, Paste Input & Global parameters override (Col span 4) */}
               <div className="xl:col-span-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-md flex flex-col gap-4">
                 <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
                   <h3 className="font-bold text-sm text-slate-800 uppercase tracking-wide flex items-center gap-2">
                     <Upload className="h-4 w-4 text-emerald-600" />
-                    Área de Transferência
+                    Importar Orçamento / Pedido
                   </h3>
                   <button 
                     type="button"
@@ -1686,6 +1774,9 @@ export default function App() {
                       setPastedOrderText('');
                       setOrderItems([]);
                       setOrderKardexOverrides({});
+                      setOrderBudgetMeta(null);
+                      setBulkVpxInput('');
+                      if (pdfInputRef.current) pdfInputRef.current.value = '';
                     }}
                     className="text-xs text-rose-600 hover:text-rose-800 font-bold transition-all cursor-pointer"
                   >
@@ -1693,14 +1784,58 @@ export default function App() {
                   </button>
                 </div>
 
+                {/* PDF Upload Dropzone */}
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const droppedFile = e.dataTransfer.files?.[0];
+                    if (droppedFile) handlePdfBudgetUpload(droppedFile);
+                  }}
+                  onClick={() => pdfInputRef.current?.click()}
+                  className="border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/40 hover:bg-emerald-50/80 rounded-xl p-4 text-center cursor-pointer transition-all group"
+                >
+                  <input
+                    ref={pdfInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handlePdfBudgetUpload(f);
+                    }}
+                    className="hidden"
+                  />
+                  <div className="flex flex-col items-center gap-1.5">
+                    <div className="bg-emerald-100 text-emerald-700 p-2 rounded-lg group-hover:scale-105 transition-transform">
+                      {isParsingPdf ? <RefreshCw className="h-5 w-5 animate-spin" /> : <FileText className="h-5 w-5" />}
+                    </div>
+                    <span className="text-xs font-bold text-emerald-900">
+                      {isParsingPdf ? 'Lendo Orçamento PDF...' : 'Enviar PDF do Orçamento (Mercury)'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 leading-snug">
+                      Clique ou arraste o arquivo .pdf aqui para extrair UF, Cliente, SKUs, Qtd e Preços
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="h-px bg-slate-200 flex-1" />
+                  <span className="text-[10px] font-bold text-slate-400 uppercase">ou cole o texto</span>
+                  <div className="h-px bg-slate-200 flex-1" />
+                </div>
+
                 {/* Paste Area */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-slate-500">Cole a tela do pedido aqui (Ctrl+V):</label>
+                  <label className="text-xs font-semibold text-slate-500">Cole a tela do pedido ou texto do PDF (Ctrl+V):</label>
                   <textarea
-                    rows={8}
+                    rows={6}
                     value={pastedOrderText}
                     onChange={(e) => setPastedOrderText(e.target.value)}
-                    placeholder="Nome Fantasia: 007140318 - ...&#10;VPC Contratual: 4.5%&#10;&#10;Família  Código  Tarja  Desc.  Qtd.  Vlr. Total  Preço Final&#10;HC  HC028  •  -0.15%  12  R$ 237,36  R$ 19,78..."
+                    placeholder="Cole aqui do Portal do Aprovador ou texto de Orçamento do Mercury..."
                     className="w-full text-xs font-mono p-3 rounded-xl border border-slate-200 bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed resize-y"
                   />
                 </div>
@@ -1712,7 +1847,7 @@ export default function App() {
                     className="flex-1 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] transition-all text-white text-xs font-bold py-2.5 px-4 rounded-xl shadow-md shadow-emerald-500/10 flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Check className="h-4 w-4" />
-                    Processar & Mapear Itens
+                    Processar Texto Colado
                   </button>
                 </div>
 
@@ -1735,6 +1870,9 @@ export default function App() {
                       className="text-xs py-1.5 px-2 bg-white rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-slate-750"
                     >
                       <option value="VENDA_AVULSA">Venda Avulsa (Sem Histórico Cliente)</option>
+                      {orderClient && orderClient !== 'VENDA_AVULSA' && !uniqueClientes.includes(orderClient) && (
+                        <option value={orderClient}>{orderClient} (Do Orçamento — Fallback Estado)</option>
+                      )}
                       {uniqueClientes.map(c => (
                         <option key={c} value={c}>{c}</option>
                       ))}
@@ -1752,10 +1890,47 @@ export default function App() {
                       onChange={(e) => setOrderEstado(e.target.value)}
                       className="text-xs py-1.5 px-2 bg-white rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium text-slate-750"
                     >
-                      {uniqueEstados.map(uf => (
+                      {Array.from(new Set([...uniqueEstados, ...BRAZILIAN_UFS])).sort().map(uf => (
                         <option key={uf} value={uf}>{uf.toUpperCase()}</option>
                       ))}
                     </select>
+                  </div>
+
+                  {/* Bulk VPX for all SKUs */}
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                      <Percent className="h-3.5 w-3.5 text-indigo-500" />
+                      VPX para Todos os SKUs (%):
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="100"
+                        placeholder="Ex: 3.0"
+                        value={bulkVpxInput}
+                        onChange={(e) => setBulkVpxInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && orderItems.length > 0) {
+                            e.preventDefault();
+                            handleApplyBulkVpx();
+                          }
+                        }}
+                        className="flex-1 text-xs p-1.5 bg-white rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono font-bold"
+                      />
+                      <button
+                        type="button"
+                        disabled={orderItems.length === 0}
+                        onClick={() => handleApplyBulkVpx()}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold transition-all cursor-pointer"
+                      >
+                        Aplicar
+                      </button>
+                    </div>
+                    <span className="text-[10px] text-slate-400 leading-normal">
+                      Preenche o VPX de todos os itens de uma só vez (você ainda pode editar cada SKU individualmente na tabela).
+                    </span>
                   </div>
 
                   {/* Override VPC Contratual */}
@@ -1818,19 +1993,89 @@ export default function App() {
                     <div className="bg-indigo-50 p-4 rounded-full text-indigo-500 mb-4 animate-pulse">
                       <ClipboardList className="h-10 w-10" />
                     </div>
-                    <h3 className="text-base font-bold text-slate-700">Aguardando Pedido</h3>
-                    <p className="text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
-                      Selecione tudo no portal com <b>Ctrl+A</b>, copie (<b>Ctrl+C</b>) e cole no painel ao lado para auditar instantaneamente todas as margens e preços ideais.
+                    <h3 className="text-base font-bold text-slate-700">Aguardando Orçamento ou Pedido</h3>
+                    <p className="text-xs text-slate-500 max-w-md mt-1.5 leading-relaxed">
+                      Faça upload do <b>PDF do Orçamento do Mercury</b> ou cole os dados do portal ao lado para extrair Estado, Cliente, SKUs, Preços, Quantidades e auditar todas as margens.
                     </p>
                     <div className="mt-6 flex flex-wrap gap-2 justify-center text-[10px] font-semibold text-slate-400">
-                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ Varre Nome do Cliente</span>
-                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ Extrai Verba Contratual</span>
-                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ Cruzamento com DRE de Venda</span>
+                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ Lê PDF do Mercury</span>
+                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ Identifica Estado (UF) e Cliente</span>
+                      <span className="bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1">✓ VPX Global ou Individual por SKU</span>
                     </div>
                   </div>
                 ) : (
                   /* Valid results displays */
                   <div className="space-y-6">
+
+                    {/* Mercury Budget Metadata Summary Card */}
+                    {orderBudgetMeta && (
+                      <div className="bg-gradient-to-r from-indigo-50 via-white to-emerald-50/40 p-4 rounded-2xl border border-indigo-200/70 shadow-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-indigo-100">
+                          <div className="flex items-center gap-2">
+                            <FileText className="h-4 w-4 text-indigo-600" />
+                            <span className="text-xs font-extrabold text-indigo-950 uppercase tracking-wide">
+                              Orçamento Mercury {orderBudgetMeta.orcamentoId ? `#${orderBudgetMeta.orcamentoId}` : ''}
+                            </span>
+                            {orderBudgetMeta.estado && (
+                              <span className="text-[10px] font-black bg-indigo-600 text-white px-2 py-0.5 rounded-full">
+                                UF: {orderBudgetMeta.estado}
+                              </span>
+                            )}
+                          </div>
+                          {orderBudgetMeta.validade && (
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              Validade: {orderBudgetMeta.validade}
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px]">
+                          <div>
+                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block">Cliente / Código</span>
+                            <span className="font-bold text-slate-800 line-clamp-1" title={orderBudgetMeta.clienteNome}>
+                              {orderBudgetMeta.clienteNome || orderClient}
+                            </span>
+                            {(orderBudgetMeta.clienteCodigo || orderBudgetMeta.clienteCnpj) && (
+                              <span className="text-[10px] text-slate-500 font-mono">
+                                {orderBudgetMeta.clienteCodigo ? `Cód: ${orderBudgetMeta.clienteCodigo}` : ''}
+                                {orderBudgetMeta.clienteCodigo && orderBudgetMeta.clienteCnpj ? ' · ' : ''}
+                                {orderBudgetMeta.clienteCnpj || ''}
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block">Entrega</span>
+                            <span className="font-bold text-slate-800">
+                              {orderBudgetMeta.cidade ? `${orderBudgetMeta.cidade}/${orderBudgetMeta.estado || orderEstado}` : `UF ${orderEstado}`}
+                            </span>
+                            {orderBudgetMeta.prazoEntrega && (
+                              <span className="text-[10px] text-slate-500 block">Prazo: {orderBudgetMeta.prazoEntrega}</span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block">Condições</span>
+                            <span className="font-bold text-slate-800">
+                              {orderBudgetMeta.pagamento ? `Pagto: ${orderBudgetMeta.pagamento}` : 'Padrão'}
+                            </span>
+                            {orderBudgetMeta.frete && (
+                              <span className="text-[10px] text-slate-500 block truncate">{orderBudgetMeta.frete}</span>
+                            )}
+                          </div>
+                          <div>
+                            <span className="text-[9.5px] uppercase font-bold text-slate-400 block">Totais do PDF</span>
+                            {orderBudgetMeta.totalComIpi !== undefined && (
+                              <span className="font-bold text-slate-800 font-mono block">
+                                c/ IPI: R$ {orderBudgetMeta.totalComIpi.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            )}
+                            {orderBudgetMeta.totalSemImposto !== undefined && (
+                              <span className="text-[10px] text-slate-500 font-mono block">
+                                s/ imp.: R$ {orderBudgetMeta.totalSemImposto.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     
                     {/* General Statistics Cards */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1943,25 +2188,80 @@ export default function App() {
 
                     {/* Active Order Items List and audit metrics */}
                     <div className="bg-white rounded-2xl border border-slate-205 shadow-md overflow-hidden">
-                      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                      <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div>
-                          <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Itens do Pedido Carregados</h3>
-                          <p className="text-[10px] text-slate-400">Varredura e comparação com o Cadastro de Custos de Clientes e fallback por Estado</p>
+                          <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Itens do Pedido Carregados ({evaluatedOrderItems.length})</h3>
+                          <p className="text-[10px] text-slate-400">Edite o VPX individualmente por SKU ou aplique um VPX único para todos os itens</p>
                         </div>
-                        <span className="text-[10px] text-indigo-650 font-extrabold bg-indigo-50 px-2.5 py-0.5 rounded-full">
-                          Cliente: {orderClient}
-                        </span>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {/* Quick Price Basis Toggle when Mercury base prices are present */}
+                          {orderItems.some(i => i.precoBase && i.precoBase > 0) && (
+                            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                              <span className="text-[9.5px] font-bold text-slate-500 px-1.5 uppercase">Preço MCE:</span>
+                              <button
+                                type="button"
+                                onClick={() => setOrderPriceBasis('final')}
+                                className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer ${
+                                  orderPriceBasis === 'final' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                FINAL (c/ IPI)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOrderPriceBasis('base')}
+                                className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer ${
+                                  orderPriceBasis === 'base' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                                }`}
+                              >
+                                PREÇO (s/ IPI)
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Quick Bulk VPX Bar */}
+                          <div className="flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/80 rounded-lg px-2.5 py-1">
+                            <span className="text-[10px] font-extrabold text-indigo-800 uppercase whitespace-nowrap">
+                              VPX p/ todos:
+                            </span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="100"
+                              placeholder="0,0"
+                              value={bulkVpxInput}
+                              onChange={(e) => setBulkVpxInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyBulkVpx();
+                                }
+                              }}
+                              className="w-16 bg-white border border-indigo-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <span className="text-[10px] font-bold text-indigo-700">%</span>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyBulkVpx()}
+                              className="bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold px-2.5 py-1 rounded transition-all cursor-pointer"
+                            >
+                              Aplicar
+                            </button>
+                          </div>
+                        </div>
                       </div>
 
                       <div className="overflow-x-auto font-sans">
-                        <table className="w-full min-w-[800px] text-left border-collapse">
+                        <table className="w-full min-w-[860px] text-left border-collapse">
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase font-black text-[10px] tracking-wider">
                               <th className="py-3.5 px-4 text-center w-12">Status</th>
                               <th className="py-3.5 px-3">Código SKU</th>
                               <th className="py-3.5 px-2 text-center">Qtd</th>
-                              <th className="py-3.5 px-3 text-right">Preço Final</th>
-                              <th className="py-3.5 px-3 text-center">VPX + VPC</th>
+                              <th className="py-3.5 px-3 text-right">Preço {orderPriceBasis === 'base' ? '(s/ IPI)' : 'Final'}</th>
+                              <th className="py-3.5 px-3 text-center">VPX (%) + VPC</th>
                               <th className="py-3.5 px-3 text-center">Custo Base (Kardex)</th>
                               <th className="py-3.5 px-3 text-right">MCE Unitário</th>
                               <th className="py-3.5 px-3 text-right">MCE Total</th>
@@ -1994,11 +2294,16 @@ export default function App() {
                                     </div>
                                   </td>
 
-                                  {/* SKU Product code and mapping source */}
+                                  {/* SKU Product code, description, and mapping source */}
                                   <td className="py-3 px-3">
                                     <div className="flex flex-col">
                                       <span className="font-bold text-slate-800 font-mono">{item.sku}</span>
-                                      <span className="text-[9px] text-slate-400 font-black uppercase mt-0.5 truncate max-w-[120px]">
+                                      {item.descricao && (
+                                        <span className="text-[10px] text-slate-500 font-medium truncate max-w-[180px]" title={item.descricao}>
+                                          {item.descricao}
+                                        </span>
+                                      )}
+                                      <span className="text-[9px] text-slate-400 font-black uppercase mt-0.5 truncate max-w-[140px]">
                                         {item.source === 'CLIENTE' ? 'Base Cliente' : item.source === 'SKU_ESTADO' ? `Fallback ${orderEstado}` : 'Manual/Sem Custo'}
                                       </span>
                                     </div>
@@ -2009,19 +2314,46 @@ export default function App() {
                                     {item.qtd}
                                   </td>
 
-                                  {/* Price Final parsed */}
-                                  <td className="py-3 px-3 text-right text-slate-800 font-mono font-black text-xs">
-                                    R$ {item.precoFinal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  {/* Price Final parsed + optional Mercury breakdown */}
+                                  <td className="py-3 px-3 text-right">
+                                    <div className="flex flex-col items-end">
+                                      <span className="text-slate-800 font-mono font-black text-xs">
+                                        R$ {item.precoFinal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </span>
+                                      {item.precoBase !== undefined && item.precoBase > 0 && (
+                                        <span className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                          {orderPriceBasis === 'base'
+                                            ? `Final: R$ ${(item.precoFinalOriginal || item.precoFinal).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+                                            : `s/ IPI: R$ ${item.precoBase.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
+                                          {item.icms !== undefined ? ` · ICMS ${item.icms.toFixed(0)}%` : ''}
+                                          {item.ipi !== undefined && item.ipi > 0 ? ` · IPI ${item.ipi.toFixed(1)}%` : ''}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
 
-                                  {/* VPX + VPC breakdown */}
+                                  {/* Editable VPX per SKU + VPC breakdown */}
                                   <td className="py-3 px-3 text-center">
-                                    <div className="flex flex-col items-center">
-                                      <span className="font-mono text-[11px] font-extrabold text-slate-705">
-                                        {(item.vpxItem + orderVpcGlobal).toFixed(2)}%
-                                      </span>
-                                      <span className="text-[9px] text-slate-400 leading-none mt-0.5">
-                                        {item.vpxItem}% vpx + {orderVpcGlobal}% vpc
+                                    <div className="flex flex-col items-center gap-1">
+                                      <div className="flex items-center justify-center bg-indigo-50/60 border border-indigo-200 hover:border-indigo-400 rounded px-1.5 py-0.5 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
+                                        <input
+                                          type="number"
+                                          step="0.1"
+                                          min="0"
+                                          max="100"
+                                          value={item.vpxItem}
+                                          onChange={(e) => {
+                                            const val = parseFloat(e.target.value);
+                                            handleUpdateItemVpx(index, isNaN(val) ? 0 : val);
+                                          }}
+                                          className="w-14 bg-transparent text-center focus:outline-none text-[11px] font-mono font-bold text-indigo-950"
+                                          title="Editar VPX (%) deste SKU"
+                                        />
+                                        <span className="text-indigo-500 text-[10px] font-bold ml-0.5 select-none">%</span>
+                                      </div>
+                                      <span className="text-[9px] text-slate-400 leading-none font-mono">
+                                        Tot: {(item.vpxItem + orderVpcGlobal).toFixed(2)}%
+                                        {orderVpcGlobal > 0 ? ` (+${orderVpcGlobal}% vpc)` : ''}
                                       </span>
                                     </div>
                                   </td>
