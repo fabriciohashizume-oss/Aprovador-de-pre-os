@@ -2318,38 +2318,76 @@ export default function App() {
                     </div>
 
                     {/* Active Order Items List and audit metrics */}
-                    <div className="bg-white rounded-2xl border border-slate-205 shadow-md overflow-hidden">
-                      <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div>
-                          <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Itens do Pedido Carregados ({evaluatedOrderItems.length})</h3>
-                          <p className="text-[10px] text-slate-400">Edite o VPX individualmente por SKU ou aplique um VPX único para todos os itens</p>
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-md overflow-hidden">
+                      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-slate-800 text-sm uppercase tracking-wide">
+                            Itens do Pedido Carregados ({evaluatedOrderItems.length})
+                          </h3>
+                          <p className="text-[10px] text-slate-400">
+                            Edite Kardex, Dedutor (%) e VPX diretamente em cada SKU ou aplique em lote abaixo
+                          </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          {/* Quick Price Basis Toggle when Mercury base prices are present */}
-                          {orderItems.some(i => i.precoBase && i.precoBase > 0) && (
-                            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
-                              <span className="text-[9.5px] font-bold text-slate-500 px-1.5 uppercase">Preço MCE:</span>
-                              <button
-                                type="button"
-                                onClick={() => setOrderPriceBasis('final')}
-                                className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer ${
-                                  orderPriceBasis === 'final' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                                }`}
-                              >
-                                FINAL (c/ IPI)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setOrderPriceBasis('base')}
-                                className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer ${
-                                  orderPriceBasis === 'base' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                                }`}
-                              >
-                                PREÇO (s/ IPI)
-                              </button>
-                            </div>
-                          )}
+                        {/* Quick Price Basis Toggle when Mercury base prices are present */}
+                        {orderItems.some(i => i.precoBase && i.precoBase > 0) && (
+                          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0 self-start sm:self-auto">
+                            <span className="text-[9.5px] font-bold text-slate-500 px-1.5 uppercase whitespace-nowrap">Preço MCE:</span>
+                            <button
+                              type="button"
+                              onClick={() => setOrderPriceBasis('final')}
+                              className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                                orderPriceBasis === 'final' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              FINAL (c/ IPI)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOrderPriceBasis('base')}
+                              className={`text-[10px] font-bold px-2 py-1 rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                                orderPriceBasis === 'base' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              PREÇO (s/ IPI)
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Quick Bulk Parameters Sub-toolbar */}
+                      <div className="px-4 sm:px-5 py-2.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* Quick Bulk VPX Bar */}
+                          <div className="flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/80 rounded-lg px-2.5 py-1">
+                            <span className="text-[10px] font-extrabold text-indigo-800 uppercase whitespace-nowrap">
+                              VPX p/ todos:
+                            </span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="100"
+                              placeholder="0,0"
+                              value={bulkVpxInput}
+                              onChange={(e) => setBulkVpxInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyBulkVpx();
+                                }
+                              }}
+                              className="w-14 bg-white border border-indigo-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <span className="text-[10px] font-bold text-indigo-700">%</span>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyBulkVpx()}
+                              className="bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold px-2.5 py-1 rounded transition-all cursor-pointer"
+                            >
+                              Aplicar
+                            </button>
+                          </div>
 
                           {/* Quick Bulk Dedutor Bar */}
                           <div className="flex items-center gap-1.5 bg-emerald-50/80 border border-emerald-200/80 rounded-lg px-2.5 py-1">
@@ -2370,7 +2408,7 @@ export default function App() {
                                   handleApplyBulkDedutor();
                                 }
                               }}
-                              className="w-16 bg-white border border-emerald-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              className="w-14 bg-white border border-emerald-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             />
                             <span className="text-[10px] font-bold text-emerald-700">%</span>
                             <button
@@ -2380,313 +2418,304 @@ export default function App() {
                             >
                               Aplicar
                             </button>
-                          </div>
-
-                          {/* Quick Bulk VPX Bar */}
-                          <div className="flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/80 rounded-lg px-2.5 py-1">
-                            <span className="text-[10px] font-extrabold text-indigo-800 uppercase whitespace-nowrap">
-                              VPX p/ todos:
-                            </span>
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="100"
-                              placeholder="0,0"
-                              value={bulkVpxInput}
-                              onChange={(e) => setBulkVpxInput(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleApplyBulkVpx();
-                                }
-                              }}
-                              className="w-16 bg-white border border-indigo-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                            />
-                            <span className="text-[10px] font-bold text-indigo-700">%</span>
-                            <button
-                              type="button"
-                              onClick={() => handleApplyBulkVpx()}
-                              className="bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold px-2.5 py-1 rounded transition-all cursor-pointer"
-                            >
-                              Aplicar
-                            </button>
+                            {Object.keys(orderDedutorOverrides).length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBulkDedutorInput('');
+                                  setOrderDedutorOverrides({});
+                                  triggerToast('Dedutores restaurados para os valores da base.', 'info');
+                                }}
+                                className="bg-white hover:bg-slate-100 border border-emerald-200 text-emerald-800 text-[10px] font-bold px-2 py-1 rounded transition-all cursor-pointer"
+                                title="Restaurar todos os dedutores para a base"
+                              >
+                                Base
+                              </button>
+                            )}
                           </div>
                         </div>
+
+                        {orderVpcGlobal > 0 && (
+                          <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-1 rounded-md">
+                            VPC Global ativo: +{orderVpcGlobal.toFixed(2)}%
+                          </span>
+                        )}
                       </div>
 
-                      <div className="overflow-x-auto font-sans">
-                        <table className="w-full min-w-[940px] text-left border-collapse">
+                      <div className="w-full overflow-x-auto lg:overflow-x-visible font-sans">
+                        <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase font-black text-[10px] tracking-wider">
-                              <th className="py-3.5 px-4 text-center w-12">Status</th>
-                              <th className="py-3.5 px-3">Código SKU</th>
-                              <th className="py-3.5 px-2 text-center">Qtd</th>
-                              <th className="py-3.5 px-3 text-right">Preço {orderPriceBasis === 'base' ? '(s/ IPI)' : 'Final'}</th>
-                              <th className="py-3.5 px-3 text-center">VPX (%) + VPC</th>
-                              <th className="py-3.5 px-3 text-center">Custo Base (Kardex)</th>
-                              <th className="py-3.5 px-3 text-center">Dedutor (%)</th>
-                              <th className="py-3.5 px-3 text-right">MCE Unitário</th>
-                              <th className="py-3.5 px-3 text-right">MCE Total</th>
-                              <th className="py-3.5 px-4 text-right">Preço Ideal (6% / 12%)</th>
-                              <th className="py-3.5 px-3 text-center">Ações</th>
+                            <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase font-black text-[9.5px] tracking-wider">
+                              <th className="py-3 pl-4 pr-2">SKU / Status</th>
+                              <th className="py-3 px-2 text-right whitespace-nowrap">Qtd & Preço {orderPriceBasis === 'base' ? '(s/ IPI)' : ''}</th>
+                              <th className="py-3 px-2 text-center whitespace-nowrap">Kardex · Dedutor · VPX</th>
+                              <th className="py-3 px-2 text-right whitespace-nowrap">MCE Unit. / Total</th>
+                              <th className="py-3 px-2 text-right whitespace-nowrap">Preço Ideal</th>
+                              <th className="py-3 pl-1 pr-3 text-center w-9"></th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 text-xs font-semibold">
                             {evaluatedOrderItems.map((item, index) => {
                               const hasEval = !!item.evaluation;
-                              
-                              const statusIndicator = hasEval 
+
+                              const statusIndicator = hasEval
                                 ? {
-                                    TARGET: { bar: 'bg-emerald-500', text: 'TARGET', class: 'bg-emerald-50 text-emerald-850' },
-                                    REGULAR: { bar: 'bg-amber-500', text: 'REGULAR', class: 'bg-amber-50 text-amber-850 font-bold' },
-                                    RUIM: { bar: 'bg-orange-550', text: 'REVISAR', class: 'bg-orange-50 text-orange-800 font-bold animate-pulse' },
+                                    TARGET: { bar: 'bg-emerald-500', text: 'TARGET', class: 'bg-emerald-50 text-emerald-800 border border-emerald-200/70' },
+                                    REGULAR: { bar: 'bg-amber-500', text: 'REGULAR', class: 'bg-amber-50 text-amber-800 border border-amber-200/70 font-bold' },
+                                    RUIM: { bar: 'bg-orange-500', text: 'REVISAR', class: 'bg-orange-50 text-orange-800 border border-orange-200 font-bold' },
                                     NEGATIVA: { bar: 'bg-rose-500', text: 'NEGATIVA', class: 'bg-rose-50 text-rose-800 border border-rose-200 font-bold' }
                                   }[item.evaluation!.status]
-                                : { bar: 'bg-slate-300', text: 'S/ CUSTO', class: 'bg-slate-100 text-slate-600 font-bold' };
+                                : { bar: 'bg-slate-300', text: 'S/ CUSTO', class: 'bg-slate-100 text-slate-600 border border-slate-200 font-bold' };
 
                               return (
-                                <tr key={item.sku + '-' + index} className="hover:bg-slate-50/50 transition-colors">
-                                  {/* Status indicator bar in margin */}
-                                  <td className="py-3 px-4 text-center">
-                                    <div className="flex items-center justify-center gap-1.5">
-                                      <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${statusIndicator.bar}`} />
-                                      <span className={`text-[9px] font-black tracking-wide px-1.5 py-0.2 rounded uppercase font-mono ${statusIndicator.class}`}>
-                                        {statusIndicator.text}
-                                      </span>
-                                    </div>
-                                  </td>
-
-                                  {/* SKU Product code, description, and mapping source */}
-                                  <td className="py-3 px-3">
-                                    <div className="flex flex-col">
-                                      <span className="font-bold text-slate-800 font-mono">{item.sku}</span>
+                                <tr key={item.sku + '-' + index} className="hover:bg-slate-50/60 transition-colors align-middle">
+                                  {/* Col 1: Status + SKU + Description + Mapping Source */}
+                                  <td className="py-2.5 pl-4 pr-2 max-w-[205px]">
+                                    <div className="flex flex-col gap-0.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-slate-900 font-mono text-xs">{item.sku}</span>
+                                        <span className={`inline-flex items-center gap-1 text-[8.5px] font-black tracking-wide px-1.5 py-0.5 rounded uppercase font-mono leading-none ${statusIndicator.class}`}>
+                                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusIndicator.bar}`} />
+                                          {statusIndicator.text}
+                                        </span>
+                                      </div>
                                       {item.descricao && (
-                                        <span className="text-[10px] text-slate-500 font-medium truncate max-w-[180px]" title={item.descricao}>
+                                        <span
+                                          className="text-[10px] text-slate-500 font-medium line-clamp-2 leading-snug"
+                                          title={item.descricao}
+                                        >
                                           {item.descricao}
                                         </span>
                                       )}
-                                      <span className="text-[9px] text-slate-400 font-black uppercase mt-0.5 truncate max-w-[140px]">
+                                      <span className="text-[9px] text-slate-400 font-extrabold uppercase tracking-tight">
                                         {item.source === 'CLIENTE' ? 'Base Cliente' : item.source === 'SKU_ESTADO' ? `Fallback ${orderEstado}` : 'Manual/Sem Custo'}
                                       </span>
                                     </div>
                                   </td>
 
-                                  {/* Quantity */}
-                                  <td className="py-3 px-2 text-center font-extrabold text-slate-705">
-                                    {item.qtd}
-                                  </td>
-
-                                  {/* Price Final parsed + optional Mercury breakdown */}
-                                  <td className="py-3 px-3 text-right">
+                                  {/* Col 2: Quantity & Price Breakdown */}
+                                  <td className="py-2.5 px-2 text-right whitespace-nowrap">
                                     <div className="flex flex-col items-end">
-                                      <span className="text-slate-800 font-mono font-black text-xs">
+                                      <span className="text-slate-900 font-mono font-black text-xs">
                                         R$ {item.precoFinal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </span>
+                                      <span className="text-[10px] font-extrabold text-slate-600 mt-0.5">
+                                        {item.qtd} un.
+                                      </span>
                                       {item.precoBase !== undefined && item.precoBase > 0 && (
-                                        <span className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                        <span className="text-[9px] text-slate-400 font-mono leading-tight mt-0.5">
                                           {orderPriceBasis === 'base'
                                             ? `Final: R$ ${(item.precoFinalOriginal || item.precoFinal).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
                                             : `s/ IPI: R$ ${item.precoBase.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
-                                          {item.icms !== undefined ? ` · ICMS ${item.icms.toFixed(0)}%` : ''}
-                                          {item.ipi !== undefined && item.ipi > 0 ? ` · IPI ${item.ipi.toFixed(1)}%` : ''}
+                                        </span>
+                                      )}
+                                      {(item.icms !== undefined || (item.ipi !== undefined && item.ipi > 0)) && (
+                                        <span className="text-[8.5px] text-slate-400 font-mono leading-tight">
+                                          {item.icms !== undefined ? `ICMS ${item.icms.toFixed(0)}%` : ''}
+                                          {item.icms !== undefined && item.ipi !== undefined && item.ipi > 0 ? ' · ' : ''}
+                                          {item.ipi !== undefined && item.ipi > 0 ? `IPI ${item.ipi.toFixed(1)}%` : ''}
                                         </span>
                                       )}
                                     </div>
                                   </td>
 
-                                  {/* Editable VPX per SKU + VPC breakdown */}
-                                  <td className="py-3 px-3 text-center">
-                                    <div className="flex flex-col items-center gap-1">
-                                      <div className="flex items-center justify-center bg-indigo-50/60 border border-indigo-200 hover:border-indigo-400 rounded px-1.5 py-0.5 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
-                                        <input
-                                          type="number"
-                                          step="0.1"
-                                          min="0"
-                                          max="100"
-                                          value={item.vpxItem}
-                                          onChange={(e) => {
-                                            const val = parseFloat(e.target.value);
-                                            handleUpdateItemVpx(index, isNaN(val) ? 0 : val);
-                                          }}
-                                          className="w-14 bg-transparent text-center focus:outline-none text-[11px] font-mono font-bold text-indigo-950"
-                                          title="Editar VPX (%) deste SKU"
-                                        />
-                                        <span className="text-indigo-500 text-[10px] font-bold ml-0.5 select-none">%</span>
-                                      </div>
-                                      <span className="text-[9px] text-slate-400 leading-none font-mono">
-                                        Tot: {(item.vpxItem + orderVpcGlobal).toFixed(2)}%
-                                        {orderVpcGlobal > 0 ? ` (+${orderVpcGlobal}% vpc)` : ''}
-                                      </span>
-                                    </div>
-                                  </td>
-
-                                  {/* Custo Base (Kardex) */}
-                                  <td className="py-3 px-3 text-center">
-                                    {hasEval ? (
-                                      <div className="flex flex-col items-center gap-1">
-                                        <div className="flex items-center justify-center bg-slate-50 border border-slate-200 hover:border-slate-300 rounded px-1.5 py-0.5 shadow-sm focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 transition-all">
-                                          <span className="text-slate-400 text-[10px] font-bold mr-0.5 select-none">R$</span>
-                                          <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={
-                                              orderKardexOverrides[index] !== undefined
-                                                ? orderKardexOverrides[index]
-                                                : Number(item.evaluation!.kardex.toFixed(2))
-                                            }
-                                            onChange={(e) => {
-                                              const newCost = parseFloat(e.target.value);
-                                              if (!isNaN(newCost)) {
-                                                setOrderKardexOverrides(prev => ({
-                                                  ...prev,
-                                                  [index]: newCost
-                                                }));
-                                              } else {
+                                  {/* Col 3: Stacked Kardex + Dedutor (%) + VPX (+VPC) */}
+                                  <td className="py-2 px-2">
+                                    <div className="flex flex-col gap-1 w-[166px] mx-auto">
+                                      {/* Row 1: Custo Base (Kardex) */}
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          <span className="text-[9.5px] font-bold text-slate-500 uppercase tracking-tight">Kardex</span>
+                                          {orderKardexOverrides[index] !== undefined && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
                                                 setOrderKardexOverrides(prev => {
                                                   const copy = { ...prev };
                                                   delete copy[index];
                                                   return copy;
                                                 });
-                                              }
-                                            }}
-                                            className="w-16 bg-transparent text-center focus:outline-none text-[11px] font-mono font-bold text-slate-800"
-                                            title="Clique para editar o Custo Kardex manualmente"
-                                          />
+                                              }}
+                                              className="text-[8.5px] font-black text-indigo-600 hover:text-indigo-800 underline cursor-pointer leading-none"
+                                              title="Restaurar custo original da consulta"
+                                            >
+                                              Reset
+                                            </button>
+                                          )}
                                         </div>
-                                        {orderKardexOverrides[index] !== undefined && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setOrderKardexOverrides(prev => {
-                                                const copy = { ...prev };
-                                                delete copy[index];
-                                                return copy;
-                                              });
-                                            }}
-                                            className="text-[9px] font-black text-indigo-650 hover:text-indigo-850 block underline hover:no-underline transition-all cursor-pointer"
-                                            title="Restaurar custo original da consulta"
-                                          >
-                                            Resetar
-                                          </button>
+                                        {hasEval ? (
+                                          <div className="flex items-center bg-slate-50 border border-slate-200 hover:border-slate-300 rounded px-1.5 py-0.5 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 transition-all">
+                                            <span className="text-slate-400 text-[9.5px] font-bold mr-0.5 select-none">R$</span>
+                                            <input
+                                              type="number"
+                                              step="0.01"
+                                              min="0"
+                                              value={
+                                                orderKardexOverrides[index] !== undefined
+                                                  ? orderKardexOverrides[index]
+                                                  : Number(item.evaluation!.kardex.toFixed(2))
+                                              }
+                                              onChange={(e) => {
+                                                const newCost = parseFloat(e.target.value);
+                                                if (!isNaN(newCost)) {
+                                                  setOrderKardexOverrides(prev => ({
+                                                    ...prev,
+                                                    [index]: newCost
+                                                  }));
+                                                } else {
+                                                  setOrderKardexOverrides(prev => {
+                                                    const copy = { ...prev };
+                                                    delete copy[index];
+                                                    return copy;
+                                                  });
+                                                }
+                                              }}
+                                              className="w-14 bg-transparent text-right focus:outline-none text-[11px] font-mono font-bold text-slate-800"
+                                              title="Editar Custo Kardex manualmente"
+                                            />
+                                          </div>
+                                        ) : (
+                                          <div className="flex items-center bg-slate-50 border border-dashed border-slate-300 rounded px-1.5 py-0.5 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
+                                            <span className="text-slate-400 text-[9.5px] font-bold mr-0.5 select-none">R$</span>
+                                            <input
+                                              type="number"
+                                              step="0.01"
+                                              min="0"
+                                              value={
+                                                orderKardexOverrides[index] !== undefined
+                                                  ? orderKardexOverrides[index]
+                                                  : ''
+                                              }
+                                              placeholder="S/ Custo"
+                                              onChange={(e) => {
+                                                const newCost = parseFloat(e.target.value);
+                                                if (!isNaN(newCost)) {
+                                                  setOrderKardexOverrides(prev => ({
+                                                    ...prev,
+                                                    [index]: newCost
+                                                  }));
+                                                } else {
+                                                  setOrderKardexOverrides(prev => {
+                                                    const copy = { ...prev };
+                                                    delete copy[index];
+                                                    return copy;
+                                                  });
+                                                }
+                                              }}
+                                              className="w-14 bg-transparent text-right focus:outline-none text-[10.5px] font-mono font-semibold text-slate-600 placeholder-slate-400"
+                                              title="Inserir Custo Kardex manualmente"
+                                            />
+                                          </div>
                                         )}
                                       </div>
-                                    ) : (
-                                      <div className="flex flex-col items-center gap-1">
-                                        <div className="flex items-center justify-center bg-slate-50 border border-dashed border-slate-200 rounded px-1.5 py-0.5 shadow-sm focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
-                                          <span className="text-slate-400 text-[10px] font-bold mr-0.5 select-none font-sans">R$</span>
-                                          <input
-                                            type="number"
-                                            step="0.01"
-                                            min="0"
-                                            value={
-                                              orderKardexOverrides[index] !== undefined
-                                                ? orderKardexOverrides[index]
-                                                : ''
-                                            }
-                                            placeholder="S/ Custo"
-                                            onChange={(e) => {
-                                              const newCost = parseFloat(e.target.value);
-                                              if (!isNaN(newCost)) {
-                                                setOrderKardexOverrides(prev => ({
-                                                  ...prev,
-                                                  [index]: newCost
-                                                }));
-                                              } else {
-                                                setOrderKardexOverrides(prev => {
+
+                                      {/* Row 2: Editable Dedutor (%) */}
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          <span className="text-[9.5px] font-bold text-slate-500 uppercase tracking-tight">Dedutor</span>
+                                          {orderDedutorOverrides[index] !== undefined && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOrderDedutorOverrides(prev => {
                                                   const copy = { ...prev };
                                                   delete copy[index];
                                                   return copy;
                                                 });
+                                              }}
+                                              className="text-[8.5px] font-black text-emerald-700 hover:text-emerald-900 underline cursor-pointer leading-none"
+                                              title="Restaurar dedutor original da base"
+                                            >
+                                              Base
+                                            </button>
+                                          )}
+                                        </div>
+                                        <div className={`flex items-center rounded px-1.5 py-0.5 transition-all border focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 ${
+                                          orderDedutorOverrides[index] !== undefined
+                                            ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-400'
+                                            : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                                        }`}>
+                                          <input
+                                            type="number"
+                                            step="0.1"
+                                            min="0"
+                                            max="100"
+                                            placeholder="0.00"
+                                            value={
+                                              orderDedutorOverrides[index] !== undefined
+                                                ? orderDedutorOverrides[index]
+                                                : hasEval
+                                                  ? Number((item.evaluation!.dedutores * 100).toFixed(2))
+                                                  : ''
+                                            }
+                                            onChange={(e) => {
+                                              const rawVal = e.target.value;
+                                              if (rawVal === '') {
+                                                setOrderDedutorOverrides(prev => {
+                                                  const copy = { ...prev };
+                                                  delete copy[index];
+                                                  return copy;
+                                                });
+                                                return;
+                                              }
+                                              const newDed = parseFloat(rawVal);
+                                              if (!isNaN(newDed)) {
+                                                const clamped = Math.min(100, Math.max(0, newDed));
+                                                setOrderDedutorOverrides(prev => ({
+                                                  ...prev,
+                                                  [index]: clamped
+                                                }));
                                               }
                                             }}
-                                            className="w-16 bg-transparent text-center focus:outline-none text-[11px] font-mono font-semibold text-slate-500 placeholder-slate-400"
-                                            title="Inserir Custo Kardex manualmente"
+                                            className="w-14 bg-transparent text-right focus:outline-none text-[11px] font-mono font-bold text-slate-800"
+                                            title="Editar Dedutor (%) deste SKU"
                                           />
+                                          <span className="text-slate-400 text-[9.5px] font-bold ml-0.5 select-none">%</span>
                                         </div>
-                                        <span className="text-[9px] text-slate-400 font-normal italic">Informar custo</span>
                                       </div>
-                                    )}
-                                  </td>
 
-                                  {/* Editable Dedutor (%) per SKU */}
-                                  <td className="py-3 px-3 text-center">
-                                    <div className="flex flex-col items-center gap-1">
-                                      <div className={`flex items-center justify-center rounded px-1.5 py-0.5 shadow-sm transition-all border focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 ${
-                                        orderDedutorOverrides[index] !== undefined
-                                          ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-400'
-                                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                                      }`}>
-                                        <input
-                                          type="number"
-                                          step="0.1"
-                                          min="0"
-                                          max="100"
-                                          placeholder="0.00"
-                                          value={
-                                            orderDedutorOverrides[index] !== undefined
-                                              ? orderDedutorOverrides[index]
-                                              : hasEval
-                                                ? Number((item.evaluation!.dedutores * 100).toFixed(2))
-                                                : ''
-                                          }
-                                          onChange={(e) => {
-                                            const rawVal = e.target.value;
-                                            if (rawVal === '') {
-                                              setOrderDedutorOverrides(prev => {
-                                                const copy = { ...prev };
-                                                delete copy[index];
-                                                return copy;
-                                              });
-                                              return;
-                                            }
-                                            const newDed = parseFloat(rawVal);
-                                            if (!isNaN(newDed)) {
-                                              const clamped = Math.min(100, Math.max(0, newDed));
-                                              setOrderDedutorOverrides(prev => ({
-                                                ...prev,
-                                                [index]: clamped
-                                              }));
-                                            }
-                                          }}
-                                          className="w-14 bg-transparent text-center focus:outline-none text-[11px] font-mono font-bold text-slate-800"
-                                          title="Clique para editar o Dedutor (%) deste SKU"
-                                        />
-                                        <span className="text-slate-400 text-[10px] font-bold ml-0.5 select-none">%</span>
+                                      {/* Row 3: Editable VPX (%) + VPC indicator */}
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          <span className="text-[9.5px] font-bold text-indigo-700 uppercase tracking-tight">VPX</span>
+                                          {orderVpcGlobal > 0 && (
+                                            <span className="text-[8.5px] font-mono font-bold text-indigo-500 leading-none" title={`Total VPX + VPC: ${(item.vpxItem + orderVpcGlobal).toFixed(2)}%`}>
+                                              +{orderVpcGlobal}%
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center bg-indigo-50/60 border border-indigo-200 hover:border-indigo-400 rounded px-1.5 py-0.5 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
+                                          <input
+                                            type="number"
+                                            step="0.1"
+                                            min="0"
+                                            max="100"
+                                            value={item.vpxItem}
+                                            onChange={(e) => {
+                                              const val = parseFloat(e.target.value);
+                                              handleUpdateItemVpx(index, isNaN(val) ? 0 : val);
+                                            }}
+                                            className="w-14 bg-transparent text-right focus:outline-none text-[11px] font-mono font-bold text-indigo-950"
+                                            title={`Editar VPX (%) deste SKU — Total com VPC: ${(item.vpxItem + orderVpcGlobal).toFixed(2)}%`}
+                                          />
+                                          <span className="text-indigo-500 text-[9.5px] font-bold ml-0.5 select-none">%</span>
+                                        </div>
                                       </div>
-                                      {orderDedutorOverrides[index] !== undefined ? (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setOrderDedutorOverrides(prev => {
-                                              const copy = { ...prev };
-                                              delete copy[index];
-                                              return copy;
-                                            });
-                                          }}
-                                          className="text-[9px] font-black text-emerald-700 hover:text-emerald-900 underline hover:no-underline transition-all cursor-pointer leading-none"
-                                          title="Restaurar dedutor original da base"
-                                        >
-                                          Resetar
-                                        </button>
-                                      ) : (
-                                        <span className="text-[9px] text-slate-400 leading-none">
-                                          {hasEval ? 'Base' : 'Manual'}
-                                        </span>
-                                      )}
                                     </div>
                                   </td>
 
-                                  {/* Individual MCE Margin */}
-                                  <td className="py-3 px-3 text-right font-mono">
+                                  {/* Col 4: MCE Unitario & Total */}
+                                  <td className="py-2.5 px-2 text-right font-mono whitespace-nowrap">
                                     {hasEval ? (
                                       <div className="flex flex-col items-end">
                                         <span className={`font-black text-xs ${item.evaluation!.status === 'NEGATIVA' ? 'text-rose-600' : item.evaluation!.status === 'RUIM' ? 'text-orange-600' : item.evaluation!.status === 'REGULAR' ? 'text-amber-600' : 'text-emerald-600'}`}>
                                           {(item.evaluation!.mgcPercentage * 100).toFixed(2)}%
                                         </span>
-                                        <span className="text-[9px] text-slate-400 mt-0.5 leading-none">
-                                          R$ {item.evaluation!.mgcRs.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} unit.
+                                        <span className="text-[9px] text-slate-400 mt-0.5 leading-tight">
+                                          R$ {item.evaluation!.mgcRs.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/un.
+                                        </span>
+                                        <span className="text-[10px] font-bold text-slate-700 mt-0.5 leading-tight">
+                                          R$ {(item.evaluation!.mgcRs * item.qtd).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                                         </span>
                                       </div>
                                     ) : (
@@ -2694,26 +2723,17 @@ export default function App() {
                                     )}
                                   </td>
 
-                                  {/* Row Total Margin */}
-                                  <td className="py-3 px-3 text-right font-mono font-bold text-slate-800">
+                                  {/* Col 5: Suggested Target Prices (12% / 6%) */}
+                                  <td className="py-2.5 px-2 text-right whitespace-nowrap">
                                     {hasEval ? (
-                                      <span>
-                                        R$ {(item.evaluation!.mgcRs * item.qtd).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                                      </span>
-                                    ) : (
-                                      <span className="text-[10px] text-slate-400 font-semibold italic">-</span>
-                                    )}
-                                  </td>
-
-                                  {/* Suggested target prices */}
-                                  <td className="py-3 px-4 text-right">
-                                    {hasEval ? (
-                                      <div className="flex flex-col items-end">
-                                        <span className="text-[10.5px] font-mono text-emerald-600 font-black">
-                                          R$ {item.targetPrice12 && item.targetPrice12 > 0 ? item.targetPrice12.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : 'N/A'} (12%)
+                                      <div className="flex flex-col items-end font-mono">
+                                        <span className="text-[10.5px] text-emerald-600 font-black leading-tight">
+                                          {item.targetPrice12 && item.targetPrice12 > 0 ? `R$ ${item.targetPrice12.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : 'N/A'}
+                                          <span className="text-[8.5px] font-bold text-emerald-500 ml-0.5">(12%)</span>
                                         </span>
-                                        <span className="text-[9px] font-mono text-slate-400 font-extrabold mt-0.5">
-                                          R$ {item.targetPrice6 && item.targetPrice6 > 0 ? item.targetPrice6.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : 'N/A'} (6%)
+                                        <span className="text-[9.5px] text-slate-500 font-bold mt-0.5 leading-tight">
+                                          {item.targetPrice6 && item.targetPrice6 > 0 ? `R$ ${item.targetPrice6.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : 'N/A'}
+                                          <span className="text-[8.5px] font-semibold text-slate-400 ml-0.5">(6%)</span>
                                         </span>
                                       </div>
                                     ) : (
@@ -2721,8 +2741,8 @@ export default function App() {
                                     )}
                                   </td>
 
-                                  {/* Delete row handler */}
-                                  <td className="py-3 px-3 text-center">
+                                  {/* Col 6: Delete row handler */}
+                                  <td className="py-2.5 pl-1 pr-3 text-center">
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2741,7 +2761,7 @@ export default function App() {
                                         setOrderDedutorOverrides(shiftOverrides);
                                         triggerToast('Produto removido da simulação em lote.', 'info');
                                       }}
-                                      className="p-1 px-1.5 bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded transition-all cursor-pointer"
+                                      className="p-1 bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded transition-all cursor-pointer"
                                       title="Remover Item"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />

@@ -299,23 +299,49 @@ export function parseMercuryQuoteText(
     const line = lines[i];
     // Look ahead for QUANT. on next line (or few lines)
     if (/^QUANT\.?/i.test(line) && i > 0) {
-      // Find item header line just before QUANT.
-      const headerLine = lines[i - 1];
-      const headerMatch = headerLine.match(/^([A-Z0-9_-]{3,20})\s+(.+?)\s+R\$\s*([\d.,]+)$/i);
-      if (!headerMatch) continue;
+      // Walk backwards up to 4 lines to find the SKU header line (supports wrapped descriptions like HC487)
+      let headerIdx = -1;
+      for (let k = i - 1; k >= Math.max(0, i - 4); k--) {
+        const cand = lines[k];
+        if (/^PRE[ÇC]O SUGERIDO$/i.test(cand) || /^R\$\s*[\d.,]+$/.test(cand)) {
+          if (k === i - 1) continue;
+        }
+        const firstTok = cand.split(/\s+/)[0]?.toUpperCase() || '';
+        const isSku =
+          uniqueSkus.some(s => s.toUpperCase() === firstTok) ||
+          /^[A-Z]{1,4}\d{2,6}[A-Z0-9]*$/i.test(firstTok);
+        if (isSku && cand.length > firstTok.length + 2) {
+          headerIdx = k;
+          break;
+        }
+      }
+      if (headerIdx === -1) continue;
 
-      const rawSku = headerMatch[1].toUpperCase();
+      const blockHeaderText = lines.slice(headerIdx, i).join(' ').replace(/\s+/g, ' ').trim();
+      const totalMatch = blockHeaderText.match(/R\$\s*([\d.,]+)\s*$/);
+      const firstSpaceIdx = blockHeaderText.search(/\s/);
+      if (firstSpaceIdx === -1) continue;
+
+      const rawSku = blockHeaderText.slice(0, firstSpaceIdx).trim().toUpperCase();
       const matchedDbSku = uniqueSkus.find(s => s.toUpperCase() === rawSku);
       const sku = matchedDbSku || rawSku;
-      const descricao = headerMatch[2].trim();
-      const vlrTotal = parseMoneyBr(headerMatch[3]);
+      const vlrTotal = totalMatch ? parseMoneyBr(totalMatch[1]) : 0;
+      const descricao = blockHeaderText
+        .slice(firstSpaceIdx + 1, totalMatch ? totalMatch.index : undefined)
+        .replace(/R\$\s*[\d.,]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
 
       // Collect all tokens between QUANT. line and the next item header or footer
       const blockTokens: string[] = [];
       let j = i;
       while (j < lines.length) {
         const cur = lines[j];
-        if (j > i && /^[A-Z0-9_-]{3,20}\s+.+?\s+R\$\s*[\d.,]+$/i.test(cur)) {
+        if (
+          j > i &&
+          (/^[A-Z0-9_-]{3,20}\s+.+?\s+R\$\s*[\d.,]+$/i.test(cur) ||
+            /^[A-Z]{1,4}\d{2,6}[A-Z0-9]*\s+.+/i.test(cur))
+        ) {
           break;
         }
         if (/Grupo Multilaser|Documento sem valor fiscal|Gerado pelo Mercury/i.test(cur)) {
@@ -355,7 +381,7 @@ export function parseMercuryQuoteText(
           precoSugerido,
           vpx: 0,
           vlrTotal: vlrTotal || (qtd * precoFinal),
-          rawLine: headerLine
+          rawLine: blockHeaderText
         });
       }
 

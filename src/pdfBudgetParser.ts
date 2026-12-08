@@ -185,6 +185,7 @@ export async function parseMercuryBudgetPdf(
 
   for (const pageTokens of pageTokensList) {
     const lines = groupTokensIntoLines(pageTokens, 4);
+    let lastItemEndLineIdx = -1;
 
     for (let i = 0; i < lines.length; i++) {
       const colHeaderLine = lines[i];
@@ -194,8 +195,32 @@ export async function parseMercuryBudgetPdf(
       if (upperHeader.includes('QUANT') && (upperHeader.includes('PRECO') || upperHeader.includes('FINAL'))) {
         if (i === 0 || i + 1 >= lines.length) continue;
 
-        const titleLine = lines[i - 1];
         const valuesLine = lines[i + 1];
+
+        // Walk backwards between lastItemEndLineIdx and i - 1 to find the SKU line (handling wrapped 2+ line descriptions like HC487)
+        const minSearchIdx = Math.max(lastItemEndLineIdx + 1, i - 5);
+        let titleStartIdx = i - 1;
+        for (let k = i - 1; k >= minSearchIdx; k--) {
+          const candidateLine = lines[k];
+          if (/^ITENS\b|^OBSERVA|^Anotações|^Grupo Multilaser/i.test(candidateLine.text)) {
+            break;
+          }
+          const firstTok = candidateLine.tokens[0];
+          if (!firstTok) continue;
+          const firstStr = firstTok.str.trim().toUpperCase();
+          const isSkuColumnX = firstTok.x < 105;
+          const looksLikeSku =
+            uniqueSkus.some(s => s.toUpperCase() === firstStr) ||
+            /^[A-Z]{1,4}\d{2,6}[A-Z0-9]*$/i.test(firstStr);
+
+          if (isSkuColumnX || looksLikeSku) {
+            titleStartIdx = k;
+            break;
+          }
+        }
+
+        const titleLine = lines[titleStartIdx];
+        const wrappedDescLines = lines.slice(titleStartIdx + 1, i);
 
         // Extract SKU, Description, and Line Total from titleLine
         const titleTokens = titleLine.tokens;
@@ -215,12 +240,27 @@ export async function parseMercuryBudgetPdf(
           vlrTotal = parseMoneyBr(lastTok.str);
           descEndIdx = titleTokens.length - 1;
         }
-        const descricao = titleTokens
+        const firstLineDesc = titleTokens
           .slice(1, descEndIdx)
           .map(t => t.str)
-          .join(' ')
-          .replace(/\s+/g, ' ')
-          .trim();
+          .join(' ');
+        const extraDesc = wrappedDescLines
+          .map(l => l.tokens.filter(t => !/^R\$\s*[\d.,]+$/i.test(t.str)).map(t => t.str).join(' '))
+          .join(' ');
+        const descricao = `${firstLineDesc} ${extraDesc}`.replace(/\s+/g, ' ').trim();
+
+        // Check if vlrTotal appeared on a wrapped line
+        if (vlrTotal === 0) {
+          for (const wl of wrappedDescLines) {
+            const moneyTok = wl.tokens.find(t => /R\$\s*[\d.,]+/i.test(t.str));
+            if (moneyTok) {
+              vlrTotal = parseMoneyBr(moneyTok.str);
+              break;
+            }
+          }
+        }
+
+        lastItemEndLineIdx = i + 1;
 
         // Map valuesLine tokens to colHeaderLine tokens by nearest X coordinate
         const headerCols = colHeaderLine.tokens.map(ht => ({
