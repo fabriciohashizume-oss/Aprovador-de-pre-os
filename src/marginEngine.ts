@@ -177,7 +177,8 @@ export function evaluateMargin(
   selectedEstado: string,
   precoNF: number,
   vpcVpxPercent: number,
-  overrideKardex?: number
+  overrideKardex?: number,
+  overrideDedutores?: number
 ): SimulationResult {
   
   let source: 'CLIENTE' | 'SKU_ESTADO' | 'NENHUM' = 'NENHUM';
@@ -230,18 +231,19 @@ export function evaluateMargin(
   
   if (matchingRows.length === 0) {
     if (overrideKardex !== undefined) {
+      const manualDedutores = overrideDedutores !== undefined ? overrideDedutores : 0;
       const defaultRefName = "Custo Informado Manualmente";
       const result = calculateEvaluation(
         defaultRefName,
         'NENHUM',
         'Custo Informado Manualmente',
         overrideKardex,
-        0,
+        manualDedutores,
         vpcVpxPercent,
         precoNF
       );
-      const targetPrice12 = calculateTargetPrice(overrideKardex, 0, vpcVpxPercent, 0.12);
-      const targetPrice6 = calculateTargetPrice(overrideKardex, 0, vpcVpxPercent, 0.06);
+      const targetPrice12 = calculateTargetPrice(overrideKardex, manualDedutores, vpcVpxPercent, 0.12);
+      const targetPrice6 = calculateTargetPrice(overrideKardex, manualDedutores, vpcVpxPercent, 0.06);
       return {
         ultimoMes: result,
         tresMeses: result,
@@ -264,12 +266,13 @@ export function evaluateMargin(
   const latestMatch = sortedMatches[0];
   const latestRefName = `Último Mês (${latestMatch.rotuloLinha})`;
   const cardKardex = overrideKardex !== undefined ? overrideKardex : latestMatch.kardexUnit;
+  const latestDedutores = overrideDedutores !== undefined ? overrideDedutores : latestMatch.dedutores;
   const ultimoMesResult = calculateEvaluation(
     latestRefName,
     source,
     sourceDetails,
     cardKardex,
-    latestMatch.dedutores,
+    latestDedutores,
     vpcVpxPercent,
     precoNF
   );
@@ -278,7 +281,9 @@ export function evaluateMargin(
   const last3Matches = sortedMatches.slice(0, 3);
   // Mesmo para o cálculo médio dos últimos 3 meses, considerar o kardex do ultimo mês disponível ou o override
   const ultimoKardex = overrideKardex !== undefined ? overrideKardex : latestMatch.kardexUnit;
-  const avgDedutores = last3Matches.reduce((sum, item) => sum + item.dedutores, 0) / last3Matches.length;
+  const avgDedutores = overrideDedutores !== undefined
+    ? overrideDedutores
+    : last3Matches.reduce((sum, item) => sum + item.dedutores, 0) / last3Matches.length;
   const listMonths = last3Matches.map(item => item.rotuloLinha).join(', ');
   const m3RefName = `Média 3 Meses (${listMonths})`;
   

@@ -118,18 +118,23 @@ export default function App() {
   const [orderItems, setOrderItems] = useState<ParsedOrderItem[]>([]);
   const [orderCalculationRef, setOrderCalculationRef] = useState<'ultimo' | 'tresMeses'>('ultimo');
   const [orderKardexOverrides, setOrderKardexOverrides] = useState<Record<number, number>>({});
+  const [orderDedutorOverrides, setOrderDedutorOverrides] = useState<Record<number, number>>({});
   const [orderBudgetMeta, setOrderBudgetMeta] = useState<MercuryBudgetMeta | null>(null);
   const [orderPriceBasis, setOrderPriceBasis] = useState<'final' | 'base'>('final');
   const [bulkVpxInput, setBulkVpxInput] = useState<string>('');
+  const [bulkDedutorInput, setBulkDedutorInput] = useState<string>('');
   const [isParsingPdf, setIsParsingPdf] = useState<boolean>(false);
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const [customKardex, setCustomKardex] = useState<string>('');
+  const [customDedutores, setCustomDedutores] = useState<string>('');
 
   const applyParsedOrderResult = (parsed: ReturnType<typeof parsePastedOrder>, sourceLabel: string) => {
     setOrderKardexOverrides({});
+    setOrderDedutorOverrides({});
     setOrderBudgetMeta(parsed.budgetMeta || null);
     setOrderPriceBasis('final');
     setBulkVpxInput('');
+    setBulkDedutorInput('');
 
     if (parsed.decodedClient) {
       setOrderClient(parsed.decodedClient);
@@ -222,6 +227,27 @@ export default function App() {
   const handleUpdateItemVpx = (index: number, newVpx: number) => {
     const safeVpx = isNaN(newVpx) || newVpx < 0 ? 0 : newVpx;
     setOrderItems(prev => prev.map((item, i) => (i === index ? { ...item, vpx: safeVpx } : item)));
+  };
+
+  const handleApplyBulkDedutor = (valStr?: string) => {
+    const raw = valStr !== undefined ? valStr : bulkDedutorInput;
+    const normalized = raw.replace(',', '.').trim();
+    if (normalized === '') {
+      setOrderDedutorOverrides({});
+      triggerToast('Dedutores restaurados para os valores originais da base.', 'info');
+      return;
+    }
+    const numeric = parseFloat(normalized);
+    if (isNaN(numeric) || numeric < 0 || numeric > 100) {
+      triggerToast('Informe um percentual de Dedutor válido entre 0 e 100 (ex: 22,5).', 'error');
+      return;
+    }
+    const nextOverrides: Record<number, number> = {};
+    orderItems.forEach((_, idx) => {
+      nextOverrides[idx] = numeric;
+    });
+    setOrderDedutorOverrides(nextOverrides);
+    triggerToast(`Dedutor de ${numeric.toFixed(2)}% aplicado a todos os ${orderItems.length} SKUs.`, 'success');
   };
 
   // Unique lists computed from the current loaded database
@@ -352,8 +378,8 @@ export default function App() {
   // Math simulation numeric variables
   const parsedPrecoNF = parseFloat(precoNF.replace(',', '.')) || 0;
 
-  // Find natural database Kardex before override so we can show it as reference
-  const currentDatabaseKardex = React.useMemo(() => {
+  // Find natural database Kardex and Dedutores before override so we can show them as reference
+  const { currentDatabaseKardex, currentDatabaseDedutores } = React.useMemo(() => {
     const isClientSource = selectedCliente !== 'VENDA_AVULSA';
     let matches: Array<{ rotuloLinha: string; kardexUnit: number; dedutores: number }> = [];
     if (isClientSource) {
@@ -380,14 +406,21 @@ export default function App() {
     }
     if (matches.length > 0) {
       const sorted = sortRefsDescending(matches);
-      return sorted[0].kardexUnit;
+      return {
+        currentDatabaseKardex: sorted[0].kardexUnit,
+        currentDatabaseDedutores: sorted[0].dedutores * 100
+      };
     }
-    return 0;
+    return { currentDatabaseKardex: 0, currentDatabaseDedutores: 0 };
   }, [clienteRows, skuRows, selectedCliente, selectedSku, selectedEstado]);
   
   // Calculate simulation
   const simulation = React.useMemo(() => {
     const overrideKardexAmt = customKardex !== '' ? (parseFloat(customKardex.replace(',', '.')) || 0) : undefined;
+    const parsedCustomDed = parseFloat(customDedutores.replace(',', '.'));
+    const overrideDedutoresAmt = customDedutores !== '' && !isNaN(parsedCustomDed)
+      ? Math.min(100, Math.max(0, parsedCustomDed)) / 100
+      : undefined;
     return evaluateMargin(
       clienteRows,
       skuRows,
@@ -396,9 +429,10 @@ export default function App() {
       selectedEstado,
       parsedPrecoNF,
       vpcVpxPercent,
-      overrideKardexAmt
+      overrideKardexAmt,
+      overrideDedutoresAmt
     );
-  }, [clienteRows, skuRows, selectedCliente, selectedSku, selectedEstado, parsedPrecoNF, vpcVpxPercent, customKardex]);
+  }, [clienteRows, skuRows, selectedCliente, selectedSku, selectedEstado, parsedPrecoNF, vpcVpxPercent, customKardex, customDedutores]);
 
   // Handle decisions logging
   const recordDecision = (type: 'APROVADO' | 'REJEITADO' | 'HELD_FOR_REVIEW') => {
@@ -604,8 +638,9 @@ export default function App() {
         }
       }
 
-      // Handle override even if matchingRows has no elements but override exists
+      // Handle overrides even if matchingRows has no elements
       const overrideKardex = orderKardexOverrides[index];
+      const overrideDedutor = orderDedutorOverrides[index];
 
       // Select active price (FINAL c/ IPI vs PREÇO s/ IPI when coming from Mercury budget)
       const activePrice =
@@ -655,15 +690,17 @@ export default function App() {
 
       if (matchingRows.length === 0) {
         referenceName = "Informado Manualmente";
-        dedutoresRate = 0;
+        dedutoresRate = overrideDedutor !== undefined ? overrideDedutor / 100 : 0;
       } else if (orderCalculationRef === 'ultimo') {
         referenceName = `Último Mês (${latestMatch.rotuloLinha})`;
-        dedutoresRate = latestMatch.dedutores;
+        dedutoresRate = overrideDedutor !== undefined ? overrideDedutor / 100 : latestMatch.dedutores;
       } else {
         const last3Matches = sortedMatches.slice(0, 3);
         const listMonths = last3Matches.map(item => item.rotuloLinha).join(', ');
         referenceName = `Média 3 Meses (${listMonths})`;
-        dedutoresRate = last3Matches.reduce((sum, item) => sum + item.dedutores, 0) / last3Matches.length;
+        dedutoresRate = overrideDedutor !== undefined
+          ? overrideDedutor / 100
+          : last3Matches.reduce((sum, item) => sum + item.dedutores, 0) / last3Matches.length;
       }
 
       const totalVpcVpx = item.vpx + orderVpcGlobal;
@@ -704,7 +741,7 @@ export default function App() {
         targetPrice6: targetPrice6 > 0 ? targetPrice6 : null,
       };
     });
-  }, [orderItems, orderClient, orderEstado, orderVpcGlobal, orderCalculationRef, orderKardexOverrides, orderPriceBasis, clienteRows, skuRows]);
+  }, [orderItems, orderClient, orderEstado, orderVpcGlobal, orderCalculationRef, orderKardexOverrides, orderDedutorOverrides, orderPriceBasis, clienteRows, skuRows]);
 
   const handleRecordBatchDecisions = () => {
     if (evaluatedOrderItems.length === 0) {
@@ -1149,43 +1186,84 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* ROW 2.5: Custo Kardex Unitário (Ajuste Manual) */}
-                <div className="flex flex-col gap-1.5 bg-indigo-50/45 p-3.5 rounded-xl border border-indigo-100/60 shadow-sm">
-                  <div className="flex justify-between items-center text-xs font-bold text-indigo-900">
-                    <span className="flex items-center gap-1">
-                      <Coins className="h-3.5 w-3.5 text-indigo-650" />
-                      CUSTO KARDEX UNITÁRIO
+                {/* ROW 2.5: Custo Kardex Unitário & Dedutores (Ajustes Manuais) */}
+                <div className="grid grid-cols-12 gap-3">
+                  <div className="col-span-7 flex flex-col gap-1.5 bg-indigo-50/45 p-3.5 rounded-xl border border-indigo-100/60 shadow-sm">
+                    <div className="flex justify-between items-center text-[11px] font-bold text-indigo-900">
+                      <span className="flex items-center gap-1">
+                        <Coins className="h-3.5 w-3.5 text-indigo-650" />
+                        KARDEX UNIT.
+                      </span>
+                      {customKardex && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomKardex('')}
+                          className="text-[9.5px] font-extrabold text-indigo-650 hover:text-indigo-850 bg-indigo-100/50 px-1.5 py-0.5 rounded cursor-pointer transition-all"
+                        >
+                          Resetar
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-0.5">
+                      <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-500 font-bold text-xs">R$</div>
+                      <input
+                        type="text"
+                        value={customKardex}
+                        onChange={(e) => {
+                          let val = e.target.value;
+                          val = val.replace(/[^0-9.,]/g, '');
+                          setCustomKardex(val);
+                        }}
+                        className="w-full bg-white border border-indigo-200 focus:border-indigo-500 rounded-lg pl-8 pr-3 py-1.5 text-xs font-bold font-mono text-indigo-950 transition-all shadow-sm focus:ring-2 focus:ring-indigo-500/10 focus:outline-none"
+                        placeholder={currentDatabaseKardex > 0 ? currentDatabaseKardex.toFixed(2) : 'Custo...'}
+                      />
+                    </div>
+                    <span className="text-[9.5px] text-slate-400 mt-0.5 select-none leading-snug">
+                      {customKardex 
+                        ? `Simulado (Base: R$ ${currentDatabaseKardex.toFixed(2)})`
+                        : `Base: R$ ${currentDatabaseKardex.toFixed(2)}`
+                      }
                     </span>
-                    {customKardex && (
-                      <button
-                        type="button"
-                        onClick={() => setCustomKardex('')}
-                        className="text-[10px] font-extrabold text-indigo-650 hover:text-indigo-850 bg-indigo-100/50 px-2 py-0.5 rounded cursor-pointer transition-all"
-                      >
-                        Resetar p/ Original
-                      </button>
-                    )}
                   </div>
-                  <div className="relative mt-1">
-                    <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-500 font-bold text-xs">R$</div>
-                    <input
-                      type="text"
-                      value={customKardex}
-                      onChange={(e) => {
-                        let val = e.target.value;
-                        val = val.replace(/[^0-9.,]/g, '');
-                        setCustomKardex(val);
-                      }}
-                      className="w-full bg-white border border-indigo-200 focus:border-indigo-500 rounded-lg pl-8 pr-3 py-1.5 text-xs font-bold font-mono text-indigo-950 transition-all shadow-sm focus:ring-2 focus:ring-indigo-500/10 focus:outline-none"
-                      placeholder={currentDatabaseKardex > 0 ? currentDatabaseKardex.toFixed(2) : 'Custo Kardex...'}
-                    />
+
+                  {/* Dedutores Manual Override Field */}
+                  <div className="col-span-5 flex flex-col gap-1.5 bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/80 shadow-sm">
+                    <div className="flex justify-between items-center text-[11px] font-bold text-slate-700">
+                      <span className="flex items-center gap-1">
+                        <Scale className="h-3.5 w-3.5 text-slate-500" />
+                        DEDUTOR (%)
+                      </span>
+                      {customDedutores && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomDedutores('')}
+                          className="text-[9.5px] font-extrabold text-indigo-650 hover:text-indigo-850 bg-indigo-100/50 px-1.5 py-0.5 rounded cursor-pointer transition-all"
+                        >
+                          Resetar
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-0.5">
+                      <input
+                        type="text"
+                        value={customDedutores}
+                        onChange={(e) => {
+                          let val = e.target.value;
+                          val = val.replace(/[^0-9.,]/g, '');
+                          setCustomDedutores(val);
+                        }}
+                        className="w-full bg-white border border-slate-200 focus:border-indigo-500 rounded-lg pl-2.5 pr-6 py-1.5 text-xs font-bold font-mono text-slate-800 transition-all shadow-sm focus:ring-2 focus:ring-indigo-500/10 focus:outline-none"
+                        placeholder={currentDatabaseDedutores > 0 ? currentDatabaseDedutores.toFixed(2) : '0.00'}
+                      />
+                      <div className="absolute inset-y-0 right-2 flex items-center pointer-events-none text-slate-400 text-[10.5px] font-bold">%</div>
+                    </div>
+                    <span className="text-[9.5px] text-slate-400 mt-0.5 select-none leading-snug">
+                      {customDedutores
+                        ? `Simulado (Base: ${currentDatabaseDedutores.toFixed(2)}%)`
+                        : `Base: ${currentDatabaseDedutores.toFixed(2)}%`
+                      }
+                    </span>
                   </div>
-                  <span className="text-[9.5px] text-slate-400 mt-0.5 select-none leading-snug">
-                    {customKardex 
-                      ? `Custo simulado personalizado. Custo original cadastrado: R$ ${currentDatabaseKardex.toFixed(2)}`
-                      : `Custo original extraído da base de dados: R$ ${currentDatabaseKardex.toFixed(2)}`
-                    }
-                  </span>
                 </div>
 
                 {/* ROW 3: VPC (1/3) & Preço (2/3) */}
@@ -1774,8 +1852,10 @@ export default function App() {
                       setPastedOrderText('');
                       setOrderItems([]);
                       setOrderKardexOverrides({});
+                      setOrderDedutorOverrides({});
                       setOrderBudgetMeta(null);
                       setBulkVpxInput('');
+                      setBulkDedutorInput('');
                       if (pdfInputRef.current) pdfInputRef.current.value = '';
                     }}
                     className="text-xs text-rose-600 hover:text-rose-800 font-bold transition-all cursor-pointer"
@@ -1930,6 +2010,57 @@ export default function App() {
                     </div>
                     <span className="text-[10px] text-slate-400 leading-normal">
                       Preenche o VPX de todos os itens de uma só vez (você ainda pode editar cada SKU individualmente na tabela).
+                    </span>
+                  </div>
+
+                  {/* Bulk Dedutor for all SKUs */}
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
+                      <Scale className="h-3.5 w-3.5 text-emerald-600" />
+                      Dedutor para Todos os SKUs (%):
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        max="100"
+                        placeholder="Ex: 22.5"
+                        value={bulkDedutorInput}
+                        onChange={(e) => setBulkDedutorInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && orderItems.length > 0) {
+                            e.preventDefault();
+                            handleApplyBulkDedutor();
+                          }
+                        }}
+                        className="flex-1 text-xs p-1.5 bg-white rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                      />
+                      <button
+                        type="button"
+                        disabled={orderItems.length === 0}
+                        onClick={() => handleApplyBulkDedutor()}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-[11px] font-bold transition-all cursor-pointer"
+                      >
+                        Aplicar
+                      </button>
+                      {Object.keys(orderDedutorOverrides).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBulkDedutorInput('');
+                            setOrderDedutorOverrides({});
+                            triggerToast('Dedutores restaurados para os valores da base.', 'info');
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold transition-all cursor-pointer"
+                          title="Restaurar dedutores originais da base"
+                        >
+                          Base
+                        </button>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-slate-400 leading-normal">
+                      Altera o % de dedutor em todos os SKUs de uma vez, ou edite diretamente na coluna <b>Dedutor (%)</b>.
                     </span>
                   </div>
 
@@ -2220,6 +2351,37 @@ export default function App() {
                             </div>
                           )}
 
+                          {/* Quick Bulk Dedutor Bar */}
+                          <div className="flex items-center gap-1.5 bg-emerald-50/80 border border-emerald-200/80 rounded-lg px-2.5 py-1">
+                            <span className="text-[10px] font-extrabold text-emerald-800 uppercase whitespace-nowrap">
+                              Dedutor p/ todos:
+                            </span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="100"
+                              placeholder="Base"
+                              value={bulkDedutorInput}
+                              onChange={(e) => setBulkDedutorInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyBulkDedutor();
+                                }
+                              }}
+                              className="w-16 bg-white border border-emerald-200 rounded px-1.5 py-0.5 text-center text-xs font-mono font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-[10px] font-bold text-emerald-700">%</span>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyBulkDedutor()}
+                              className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2.5 py-1 rounded transition-all cursor-pointer"
+                            >
+                              Aplicar
+                            </button>
+                          </div>
+
                           {/* Quick Bulk VPX Bar */}
                           <div className="flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/80 rounded-lg px-2.5 py-1">
                             <span className="text-[10px] font-extrabold text-indigo-800 uppercase whitespace-nowrap">
@@ -2254,7 +2416,7 @@ export default function App() {
                       </div>
 
                       <div className="overflow-x-auto font-sans">
-                        <table className="w-full min-w-[860px] text-left border-collapse">
+                        <table className="w-full min-w-[940px] text-left border-collapse">
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase font-black text-[10px] tracking-wider">
                               <th className="py-3.5 px-4 text-center w-12">Status</th>
@@ -2263,6 +2425,7 @@ export default function App() {
                               <th className="py-3.5 px-3 text-right">Preço {orderPriceBasis === 'base' ? '(s/ IPI)' : 'Final'}</th>
                               <th className="py-3.5 px-3 text-center">VPX (%) + VPC</th>
                               <th className="py-3.5 px-3 text-center">Custo Base (Kardex)</th>
+                              <th className="py-3.5 px-3 text-center">Dedutor (%)</th>
                               <th className="py-3.5 px-3 text-right">MCE Unitário</th>
                               <th className="py-3.5 px-3 text-right">MCE Total</th>
                               <th className="py-3.5 px-4 text-right">Preço Ideal (6% / 12%)</th>
@@ -2358,10 +2521,10 @@ export default function App() {
                                     </div>
                                   </td>
 
-                                  {/* Custo Base (Kardex) & Dedutores */}
+                                  {/* Custo Base (Kardex) */}
                                   <td className="py-3 px-3 text-center">
                                     {hasEval ? (
-                                      <div className="flex flex-col items-center gap-1.5">
+                                      <div className="flex flex-col items-center gap-1">
                                         <div className="flex items-center justify-center bg-slate-50 border border-slate-200 hover:border-slate-300 rounded px-1.5 py-0.5 shadow-sm focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 transition-all">
                                           <span className="text-slate-400 text-[10px] font-bold mr-0.5 select-none">R$</span>
                                           <input
@@ -2392,27 +2555,22 @@ export default function App() {
                                             title="Clique para editar o Custo Kardex manualmente"
                                           />
                                         </div>
-                                        <div className="flex flex-col items-center gap-0.5 select-none text-[9px]">
-                                          <span className="text-slate-400 leading-none">
-                                            Ded: {(item.evaluation!.dedutores * 100).toFixed(2)}%
-                                          </span>
-                                          {orderKardexOverrides[index] !== undefined && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setOrderKardexOverrides(prev => {
-                                                  const copy = { ...prev };
-                                                  delete copy[index];
-                                                  return copy;
-                                                });
-                                              }}
-                                              className="text-[9px] font-black text-indigo-650 hover:text-indigo-850 mt-0.5 block underline hover:no-underline transition-all"
-                                              title="Restaurar custo original da consulta"
-                                            >
-                                              Resetar
-                                            </button>
-                                          )}
-                                        </div>
+                                        {orderKardexOverrides[index] !== undefined && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOrderKardexOverrides(prev => {
+                                                const copy = { ...prev };
+                                                delete copy[index];
+                                                return copy;
+                                              });
+                                            }}
+                                            className="text-[9px] font-black text-indigo-650 hover:text-indigo-850 block underline hover:no-underline transition-all cursor-pointer"
+                                            title="Restaurar custo original da consulta"
+                                          >
+                                            Resetar
+                                          </button>
+                                        )}
                                       </div>
                                     ) : (
                                       <div className="flex flex-col items-center gap-1">
@@ -2450,6 +2608,74 @@ export default function App() {
                                         <span className="text-[9px] text-slate-400 font-normal italic">Informar custo</span>
                                       </div>
                                     )}
+                                  </td>
+
+                                  {/* Editable Dedutor (%) per SKU */}
+                                  <td className="py-3 px-3 text-center">
+                                    <div className="flex flex-col items-center gap-1">
+                                      <div className={`flex items-center justify-center rounded px-1.5 py-0.5 shadow-sm transition-all border focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500 ${
+                                        orderDedutorOverrides[index] !== undefined
+                                          ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-400'
+                                          : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                                      }`}>
+                                        <input
+                                          type="number"
+                                          step="0.1"
+                                          min="0"
+                                          max="100"
+                                          placeholder="0.00"
+                                          value={
+                                            orderDedutorOverrides[index] !== undefined
+                                              ? orderDedutorOverrides[index]
+                                              : hasEval
+                                                ? Number((item.evaluation!.dedutores * 100).toFixed(2))
+                                                : ''
+                                          }
+                                          onChange={(e) => {
+                                            const rawVal = e.target.value;
+                                            if (rawVal === '') {
+                                              setOrderDedutorOverrides(prev => {
+                                                const copy = { ...prev };
+                                                delete copy[index];
+                                                return copy;
+                                              });
+                                              return;
+                                            }
+                                            const newDed = parseFloat(rawVal);
+                                            if (!isNaN(newDed)) {
+                                              const clamped = Math.min(100, Math.max(0, newDed));
+                                              setOrderDedutorOverrides(prev => ({
+                                                ...prev,
+                                                [index]: clamped
+                                              }));
+                                            }
+                                          }}
+                                          className="w-14 bg-transparent text-center focus:outline-none text-[11px] font-mono font-bold text-slate-800"
+                                          title="Clique para editar o Dedutor (%) deste SKU"
+                                        />
+                                        <span className="text-slate-400 text-[10px] font-bold ml-0.5 select-none">%</span>
+                                      </div>
+                                      {orderDedutorOverrides[index] !== undefined ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOrderDedutorOverrides(prev => {
+                                              const copy = { ...prev };
+                                              delete copy[index];
+                                              return copy;
+                                            });
+                                          }}
+                                          className="text-[9px] font-black text-emerald-700 hover:text-emerald-900 underline hover:no-underline transition-all cursor-pointer leading-none"
+                                          title="Restaurar dedutor original da base"
+                                        >
+                                          Resetar
+                                        </button>
+                                      ) : (
+                                        <span className="text-[9px] text-slate-400 leading-none">
+                                          {hasEval ? 'Base' : 'Manual'}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
 
                                   {/* Individual MCE Margin */}
@@ -2502,6 +2728,17 @@ export default function App() {
                                       onClick={() => {
                                         const updated = orderItems.filter((_, i) => i !== index);
                                         setOrderItems(updated);
+                                        const shiftOverrides = (prev: Record<number, number>) => {
+                                          const next: Record<number, number> = {};
+                                          Object.entries(prev).forEach(([k, v]) => {
+                                            const keyIdx = Number(k);
+                                            if (keyIdx < index) next[keyIdx] = v;
+                                            else if (keyIdx > index) next[keyIdx - 1] = v;
+                                          });
+                                          return next;
+                                        };
+                                        setOrderKardexOverrides(shiftOverrides);
+                                        setOrderDedutorOverrides(shiftOverrides);
                                         triggerToast('Produto removido da simulação em lote.', 'info');
                                       }}
                                       className="p-1 px-1.5 bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 hover:border-rose-200 rounded transition-all cursor-pointer"
